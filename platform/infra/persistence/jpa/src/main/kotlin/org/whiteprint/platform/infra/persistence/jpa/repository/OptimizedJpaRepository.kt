@@ -94,6 +94,10 @@ class OptimizedJpaRepository<T: Any, ID: Serializable>(
      *
      * @return 반영했으면 true, stale 가드에 걸려 무시했으면 false.
      *
+     * false 는 **같은 식별자의 옛 이벤트**일 때만 나온다. `ON CONFLICT` 대상이 식별자 컬럼뿐이라
+     * 다른 unique 제약 위반은 무시되지 않고 예외로 올라온다 — mongo 쪽도 같은 규칙이다
+     * (`_id` 가 아닌 unique 인덱스 충돌은 던진다). 뭉개면 복제본이 에러 없이 빠진다.
+     *
      * ⚠ 네이티브 SQL 이라 영속성 컨텍스트를 우회한다. 같은 트랜잭션에서 이 엔티티를 이미
      *   읽어 두었다면 그 인스턴스는 갱신되지 않는다 — 프로젝터는 읽지 않고 쓰기만 하므로 문제가 없다.
      */
