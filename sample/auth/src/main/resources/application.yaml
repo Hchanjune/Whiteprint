@@ -16,8 +16,9 @@ adapter:
     verifier:
       policy:
         key-alias: access-token-sig
+        # sample auth 가 발급하는 iss(adapter.security.provider.token.*.issuer)와 같아야 한다
         expected-issuers:
-          - Whiteprint
+          - Sample
         header-name: Authorization
         scheme: Bearer
       permitted-entry-points:

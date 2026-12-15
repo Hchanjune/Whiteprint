@@ -52,10 +52,12 @@ object ResponseEntityGenerator {
 
     fun generateFromHandledException(exception: StandardException): Mono<ResponseEntity<ApiResponse<Any?>>> =
         Mono.deferContextual { ctx ->
-            val traceId = ctx.getOrEmpty<ManagedContext>(ReactiveOperations.CONTEXT_KEY).orElse(null)?.traceId
+            val context = ctx.getOrEmpty<ManagedContext>(ReactiveOperations.CONTEXT_KEY).orElse(null)
+            // 5xx 정책 예외는 응답에 고정 문구만 나간다(ApiResponse.error) — 상세 문구는 서버 로그로
+            if (exception.status >= 500) ServerErrorLogger.logUnlessCaptured(context, exception)
             val response = ApiResponse.error(
                 id = TsidGenerator.generate().toString(),
-                traceId = traceId,
+                traceId = context?.traceId,
                 exception = exception,
             )
             Mono.just(ResponseEntity.status(exception.status).body(response))

@@ -25,5 +25,10 @@ data class KmsConfigurationProperties(
     data class CacheOptions(
         var expiresAfterWriteMinutes: Long = 60,
         var maximumSize: Long = 1000,
+        /**
+         * "없는 키" 를 기억하는 시간(초). 없는 kid·ver 토큰이 반복돼도 이 시간 동안은 Vault 를 다시 부르지 않는다.
+         * 다른 인스턴스가 나중에 만든 키(버전)는 길어야 이만큼 늦게 보인다. 0 이하면 기억하지 않는다.
+         */
+        var missingExpiresAfterWriteSeconds: Long = 30,
     )
 }

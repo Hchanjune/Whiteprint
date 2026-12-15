@@ -21,6 +21,7 @@ import org.whiteprint.platform.infra.security.jwt.verifier.JwtRefreshTokenVerifi
 @Configuration
 class SecurityProviderConfiguration(
     private val properties: SecurityProviderConfigurationProperties,
+    private val keyPolicyProperties: SecurityProviderKeyPolicyConfigurationProperties,
 ) {
 
     @Bean
@@ -68,6 +69,10 @@ class SecurityProviderConfiguration(
         revocationChecker: RevocationChecker,
     ): RefreshTokenVerifier =
             JwtRefreshTokenVerifier(
+                // 발급(서명)과 같은 별칭 — 다른 키로 서명된 토큰(access 토큰 등)은 refresh 로 받지 않는다
+                keyAlias = keyPolicyProperties.refreshToken.keyAlias,
+                // 이 서비스가 직접 발급한 refresh 토큰만 받는다 — 발급자도 발급 설정과 같은 값
+                expectedIssuers = listOf(properties.refreshTokenPolicy.issuer),
                 serializer = serializer,
                 keyResolver = refreshTokenVerificationKeyResolver,
                 revocationChecker = revocationChecker,

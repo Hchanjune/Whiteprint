@@ -10,7 +10,8 @@ data class SecurityVerifierConfigurationProperties(
 
     data class AccessTokenVerifierPolicy(
         var keyAlias: String = "access-token-sig",
-        var expectedIssuers: List<String> = listOf("Whiteprint", "Sample-Auth"),
+        /** 필수. 토큰 iss 가 이 중 하나여야 한다. 기본값이 없다 — 비어 있으면 검증기 생성에서 기동이 멈춘다. */
+        var expectedIssuers: List<String> = emptyList(),
         var headerName: String = "Authorization",
         var scheme: String = "Bearer",
         var revocation: Revocation = Revocation()

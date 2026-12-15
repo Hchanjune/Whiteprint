@@ -12,6 +12,7 @@ adapter:
       # 1. Security Verifier Policy 인증 정책 설정
       policy:
         key-alias: access-token-sig
+        # 필수 — 토큰 iss 가 이 중 하나여야 한다(발급 서비스의 issuer 와 같은 값). 비우면 기동이 멈춘다
         expected-issuers:
           - Whiteprint
         header-name: Authorization

@@ -19,6 +19,7 @@ import org.whiteprint.platform.core.kernel.policy.exception.DomainPolicyExceptio
 import org.whiteprint.platform.core.kernel.policy.exception.DomainValidationException
 import org.whiteprint.platform.core.kernel.policy.exception.StandardException
 import org.whiteprint.platform.adapter.web.reactive.omk.ResponseEntityGenerator
+import org.whiteprint.platform.adapter.web.reactive.omk.ServerErrorLogger
 import reactor.core.publisher.Mono
 import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.exc.MismatchedInputException
@@ -105,15 +106,15 @@ class PlatformExceptionHandler {
         clientError(HttpStatus.CONFLICT, "Resource was modified by another request. Please retry.")
 
     // Unknown
+    // 예외 메시지는 응답에 싣지 않는다(내부 정보 노출) — 고정 문구만 내보내고 원인은 traceId 와 함께 서버 로그에 남긴다(OMK 와 중복 없이).
     @ExceptionHandler(RuntimeException::class)
     fun handleUnknown(exception: RuntimeException): Mono<ResponseEntity<ApiResponse<Any?>>> =
         Mono.deferContextual { ctx ->
-            val traceId = ctx.getOrEmpty<ManagedContext>(ReactiveOperations.CONTEXT_KEY).orElse(null)?.traceId
-            val response = ApiResponse.error(
+            val context = ctx.getOrEmpty<ManagedContext>(ReactiveOperations.CONTEXT_KEY).orElse(null)
+            ServerErrorLogger.logUnlessCaptured(context, exception)
+            val response = ApiResponse.serverError(
                 id = TsidGenerator.generate().toString(),
-                traceId = traceId,
-                data = "UNKNOWN ERROR OCCURRED",
-                exception = exception,
+                traceId = context?.traceId,
             )
             Mono.just(ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response))
         }

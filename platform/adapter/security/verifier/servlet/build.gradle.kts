@@ -26,8 +26,16 @@ dependencies {
 
     api("org.springframework.boot:spring-boot-starter-web")
     api("org.springframework.boot:spring-boot-starter-security")
+
+    // 필터·엔트리포인트 단위 테스트(스프링 컨텍스트 없이 Mock 요청으로 돌린다)
+    testImplementation(kotlin("test"))
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
 }
 
 kotlin {
     jvmToolchain(21)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }

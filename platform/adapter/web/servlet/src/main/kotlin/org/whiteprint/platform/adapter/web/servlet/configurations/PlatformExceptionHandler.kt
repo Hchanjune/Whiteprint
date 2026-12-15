@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException
 import org.springframework.web.multipart.support.MissingServletRequestPartException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 import org.whiteprint.platform.adapter.web.servlet.omk.ResponseEntityGenerator
+import org.whiteprint.platform.adapter.web.servlet.omk.ServerErrorLogger
 import org.whiteprint.platform.core.kernel.identifier.TsidGenerator
 import org.whiteprint.platform.core.kernel.model.ApiResponse
 import org.whiteprint.platform.core.kernel.policy.exception.DomainPolicyException
@@ -203,13 +204,13 @@ class PlatformExceptionHandler {
     }
 
     // UnknownException
+    // 예외 메시지는 응답에 싣지 않는다(내부 정보 노출) — 고정 문구만 내보내고 원인은 traceId 와 함께 서버 로그에 남긴다(OMK 와 중복 없이).
     @ExceptionHandler(RuntimeException::class)
     fun handleUnknownException(exception: RuntimeException): ResponseEntity<ApiResponse<Any?>> {
-        val response = ApiResponse.error(
+        ServerErrorLogger.logUnlessCaptured(exception)
+        val response = ApiResponse.serverError(
             id = TsidGenerator.generate().toString(),
             traceId = Operations.context.traceId,
-            data = "UNKNOWN ERROR OCCURRED",
-            exception = exception,
         )
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response)
     }

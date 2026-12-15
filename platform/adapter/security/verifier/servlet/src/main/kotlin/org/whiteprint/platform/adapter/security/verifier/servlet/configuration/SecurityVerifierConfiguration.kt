@@ -117,6 +117,8 @@ class SecurityVerifierConfiguration(
         = JwtAccessTokenVerifier(
         headerName = verificationProperties.policy.headerName,
         scheme = verificationProperties.policy.scheme,
+        keyAlias = verificationProperties.policy.keyAlias,
+        expectedIssuers = verificationProperties.policy.expectedIssuers,
         serializer = serializer,
         keyResolver = accessTokenKeyResolver,
         revocationChecker = revocationChecker,

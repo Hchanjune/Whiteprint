@@ -71,6 +71,7 @@ class KmsConfiguration(
         CaffeineKeyCache(
             expiresAfterWriteMinutes = properties.cache.expiresAfterWriteMinutes,
             maximumSize = properties.cache.maximumSize,
+            missingExpiresAfterWriteSeconds = properties.cache.missingExpiresAfterWriteSeconds,
         )
 
     @Bean
@@ -90,11 +91,13 @@ class KmsConfiguration(
     fun kmsKeyAdminOperations(
         vaultOperations: VaultOperations,
         keyMaterialProvider: KeyMaterialProvider,
+        keyCache: KeyCache,
     ): KeyAdminOperations =
         VaultKeyAdminOperations(
             vaultOperations = vaultOperations,
             keyMaterialProvider = keyMaterialProvider,
             transitPath = properties.datasource.transitPath,
+            keyCache = keyCache,
         )
 
     @Bean
