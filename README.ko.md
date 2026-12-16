@@ -61,8 +61,8 @@ Whiteprint는 **Hexagonal Architecture** 위에서, 단순한 컨벤션이 아�
 | `adapter:security:provider:servlet` / `:reactive` | 토큰 발급(로그인/리프레시) 연결 |
 | `adapter:security:verifier:servlet` | 토큰 검증 및 필터 체인 연결 (서블릿) — `@Before` AOP, `SecurityContextSupport.getCurrentClaims()`, `Authorizer` 빈 |
 | `adapter:security:verifier:reactive` | 토큰 검증 및 필터 체인 연결 (리액티브) — `@Around` AOP로 `Mono`/`Flux` 래핑; `SecurityContextSupport.currentClaims(): Mono<AccessTokenClaims>` (Mono 체인용) / `awaitCurrentClaims(): AccessTokenClaims` (suspend fun용, 코루틴 suspend이므로 Netty 이벤트 루프 블로킹 없음) |
-| `adapter:web:servlet` | 웹 레이어 컨벤션 — 예외 처리, 응답 래핑; `ResponseEntityGenerator`가 `Operations.context.traceId`(thread-local)로 traceId 읽음 |
-| `adapter:web:reactive` | WebFlux 웹 레이어 컨벤션 — `ResponseEntityGenerator.generateInstantData()`가 `Mono<ResponseEntity<ApiResponse<T>>>` 반환, Reactor Context에서 `ReactiveOperations`를 통해 traceId 읽음; `PlatformExceptionHandler`가 WebFlux 전용 예외(`WebExchangeBindException`, `ServerWebInputException`, `ResponseStatusException` 등) 처리 |
+| `adapter:web:servlet` | 웹 레이어 컨벤션 — 예외 처리, 응답 래핑; `ResponseEntityGenerator`가 `Operations.context.traceId`(thread-local)로 traceId 읽음; 배열 쿼리 파라미터를 클라이언트의 여러 표기(`x=a&x=b`, `x=a,b`, `x[]=a`, `x[0]=a`)로 받음 — `adapter.web.binding.normalize-array-parameter-names=false`로 끔 |
+| `adapter:web:reactive` | WebFlux 웹 레이어 컨벤션 — `ResponseEntityGenerator.generateInstantData()`가 `Mono<ResponseEntity<ApiResponse<T>>>` 반환, Reactor Context에서 `ReactiveOperations`를 통해 traceId 읽음; `PlatformExceptionHandler`가 WebFlux 전용 예외(`WebExchangeBindException`, `ServerWebInputException`, `ResponseStatusException` 등) 처리; 배열 쿼리 파라미터를 servlet과 같이 여러 표기로 받음(`adapter.web.binding.normalize-array-parameter-names`, 기본 `true`) |
 
 **`platform/infra`** — 실제 기술 구현체
 

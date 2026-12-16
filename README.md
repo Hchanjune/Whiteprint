@@ -61,8 +61,8 @@ Because services depend on `core` abstractions — never on Kafka or Redis direc
 | `adapter:security:provider:servlet` / `:reactive` | Token issuance (login/refresh) wiring |
 | `adapter:security:verifier:servlet` | Token verification & filter-chain wiring (servlet) — `@Before` AOP, `SecurityContextSupport.getCurrentClaims()`, `Authorizer` bean |
 | `adapter:security:verifier:reactive` | Token verification & filter-chain wiring (reactive) — `@Around` AOP wrapping `Mono`/`Flux`, `SecurityContextSupport.currentClaims(): Mono<AccessTokenClaims>` |
-| `adapter:web:servlet` | Web-layer conventions — exception handling, response wrapping; `ResponseEntityGenerator` reads traceId via `Operations.context.traceId` (thread-local) |
-| `adapter:web:reactive` | WebFlux web-layer conventions — `ResponseEntityGenerator.generateInstantData()` returns `Mono<ResponseEntity<ApiResponse<T>>>`, reading traceId from Reactor Context via `ReactiveOperations`; `PlatformExceptionHandler` maps WebFlux-specific exceptions (`WebExchangeBindException`, `ServerWebInputException`, `ResponseStatusException`, etc.) |
+| `adapter:web:servlet` | Web-layer conventions — exception handling, response wrapping; `ResponseEntityGenerator` reads traceId via `Operations.context.traceId` (thread-local); array query parameters are accepted in every common client form (`x=a&x=b`, `x=a,b`, `x[]=a`, `x[0]=a`) — turn off with `adapter.web.binding.normalize-array-parameter-names=false` |
+| `adapter:web:reactive` | WebFlux web-layer conventions — `ResponseEntityGenerator.generateInstantData()` returns `Mono<ResponseEntity<ApiResponse<T>>>`, reading traceId from Reactor Context via `ReactiveOperations`; `PlatformExceptionHandler` maps WebFlux-specific exceptions (`WebExchangeBindException`, `ServerWebInputException`, `ResponseStatusException`, etc.); array query parameters are accepted in every common client form, same as servlet (`adapter.web.binding.normalize-array-parameter-names`, default `true`) |
 
 **`platform/infra`** — concrete technology implementations
 

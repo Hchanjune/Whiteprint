@@ -35,6 +35,8 @@ dependencies {
     api("io.micrometer:micrometer-registry-prometheus")
 
     testImplementation(kotlin("test"))
+    // 테스트의 data class 파라미터 객체를 생성자 바인딩으로 묶는 데 필요 (소비 서비스는 kotlin-reflect 를 이미 갖고 있다)
+    testImplementation(kotlin("reflect"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 }
 
