@@ -30,6 +30,12 @@ open class JpaEventOutboxStore(
         val ids = entities.map { it.eventId }
         val now = Instant.now()
         repository.bulkClaimProcess(ids, EventOutboxStatus.PROCESSING, now)
+        // 벌크 갱신이 영속성 컨텍스트를 비워 엔티티는 분리 상태다 — 잡은 뒤의 값을 직접 맞춰 돌려준다.
+        entities.forEach {
+            it.status = EventOutboxStatus.PROCESSING
+            it.attemptCount += 1
+            it.lastAttemptedAt = now
+        }
         return entities
     }
 
@@ -49,6 +55,16 @@ open class JpaEventOutboxStore(
             processingStatus = EventOutboxStatus.PROCESSING,
             newStatus = EventOutboxStatus.PENDING,
             olderThan = olderThan,
+        )
+    }
+
+    @Transactional
+    override fun requeueFailed(attemptCount: Int, attemptedBefore: Instant): Int {
+        return repository.requeueFailed(
+            failedStatus = EventOutboxStatus.FAILED,
+            newStatus = EventOutboxStatus.PENDING,
+            attemptCount = attemptCount,
+            attemptedBefore = attemptedBefore,
         )
     }
 

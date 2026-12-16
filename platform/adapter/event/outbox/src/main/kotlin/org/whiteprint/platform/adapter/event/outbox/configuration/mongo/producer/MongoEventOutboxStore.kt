@@ -43,7 +43,9 @@ open class MongoEventOutboxStore(
                 .set("last_attempted_at", now),
             EventOutboxDocument::class.java,
         )
-        return pending
+        return pending.map {
+            it.copy(status = EventOutboxStatus.PROCESSING, attemptCount = it.attemptCount + 1, lastAttemptedAt = now)
+        }
     }
 
     override fun markPublished(eventId: Long) = updateStatus(eventId, EventOutboxStatus.PUBLISHED)
@@ -54,6 +56,17 @@ open class MongoEventOutboxStore(
         val result = mongoTemplate.updateMulti(
             Query(Criteria.where("status").`is`(EventOutboxStatus.PROCESSING)
                 .and("last_attempted_at").lt(olderThan)),
+            Update().set("status", EventOutboxStatus.PENDING),
+            EventOutboxDocument::class.java,
+        )
+        return result.modifiedCount.toInt()
+    }
+
+    override fun requeueFailed(attemptCount: Int, attemptedBefore: Instant): Int {
+        val result = mongoTemplate.updateMulti(
+            Query(Criteria.where("status").`is`(EventOutboxStatus.FAILED)
+                .and("attempt_count").`is`(attemptCount)
+                .and("last_attempted_at").lt(attemptedBefore)),
             Update().set("status", EventOutboxStatus.PENDING),
             EventOutboxDocument::class.java,
         )

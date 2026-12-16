@@ -1,7 +1,12 @@
 package org.whiteprint.platform.core.messaging.inbox
 
 interface EventInboxStore {
-    fun save(inbox: EventInbox): EventInbox
+    /**
+     * 수신 기록 — 같은 eventId 의 행이 **없을 때만** 넣는다. 넣었으면 true.
+     * 이미 있으면(브로커 재전달, 두 소비자의 동시 수신) 기존 행을 조금도 바꾸지 않고 false 를 돌려준다 —
+     * 중복 수신은 정상 상황이라 예외가 아니다. 이 규칙이 eventId 중복 처리를 막는다.
+     */
+    fun saveIfAbsent(inbox: EventInbox): Boolean
     fun tryAcquire(eventId: Long): Boolean
     fun markCompleted(eventId: Long)
     fun markFailed(eventId: Long, error: String)
@@ -22,6 +27,23 @@ interface EventInboxStore {
      * 재시도 스케줄러가 backoff 경과 후 호출한다. 성공 시 true.
      */
     fun markReceivedForRetry(eventId: Long): Boolean
+
+    /**
+     * 재처리 복귀(단건) — [eventId] 의 상태가 [statuses] 중 하나일 때만 RECEIVED 로 되돌리고 attempt_count 를 0 으로 한다.
+     * error_message 는 마지막 실패 기록으로 남긴다(다음 실패가 덮어쓴다). 되돌렸으면 true.
+     */
+    fun requeue(eventId: Long, statuses: Set<EventInboxStatus>): Boolean
+
+    /**
+     * 재처리 복귀(일괄) — [eventType] 이고 상태가 [statuses] 중 하나이며 마지막 시도(last_attempted_at)가
+     * [attemptedFrom] 이상 [attemptedTo] 미만인 행을 [requeue] 와 같은 규칙으로 되돌린다. 되돌린 건수를 돌려준다.
+     */
+    fun requeueAll(
+        eventType: String,
+        statuses: Set<EventInboxStatus>,
+        attemptedFrom: java.time.Instant,
+        attemptedTo: java.time.Instant,
+    ): Int
 
     // ---------- PARTITION_ORDERED (설계: adapter/event/inbox/partition-ordered-design.md) ----------
 
@@ -49,7 +71,7 @@ interface EventInboxStore {
 
     /**
      * 정리(purge) — COMPLETED 이고 processed_at 이 [olderThan] 보다 이른 행을 최대 [limit] 건 지운다. 지운 건수를 돌려준다.
-     * RECEIVED·PROCESSING·FAILED·DEAD 는 건드리지 않는다(DEAD 는 수동 복구 대상).
+     * RECEIVED·PROCESSING·FAILED·DEAD 는 건드리지 않는다(DEAD 는 재처리 대상 — [EventInboxReprocessor]).
      *
      * ⚠ 인박스 행은 eventId 중복 수신 차단에도 쓰인다 — 보관 기간이 브로커 보관 기간(Kafka retention)보다 짧으면
      * 브로커가 재전달한 옛 이벤트를 새 이벤트로 받아 다시 처리한다. retention 을 브로커 보관보다 길게 둘 것.

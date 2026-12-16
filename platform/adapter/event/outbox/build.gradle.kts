@@ -22,8 +22,20 @@ dependencies {
     compileOnly("org.springframework.data:spring-data-mongodb")
 
     implementation("org.springframework.boot:spring-boot-autoconfigure")
+
+    // 재시도 복귀·claim 실측 검증(로컬 Postgres/Mongo 필요 — 접속 불가 시 자동 skip)
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.postgresql:postgresql")
+    testImplementation("org.springframework.data:spring-data-mongodb")
+    testImplementation("org.mongodb:mongodb-driver-sync")
+    testImplementation("org.mongodb:mongodb-driver-reactivestreams")
+    testImplementation("io.projectreactor:reactor-core")
 }
 
 kotlin {
     jvmToolchain(21)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }

@@ -24,10 +24,14 @@ open class MongoEventInboxStore(
     private val mongoTemplate: MongoTemplate,
 ) : EventInboxStore {
 
-    override fun save(inbox: EventInbox): EventInbox {
-        repository.save(EventInboxDocument.from(inbox))
-        return inbox
-    }
+    /** insert 는 `_id` 가 이미 있으면 덮어쓰지 않고 중복 키 오류를 낸다 — 그것이 "이미 있음"이다(동시 수신 포함). */
+    override fun saveIfAbsent(inbox: EventInbox): Boolean =
+        try {
+            mongoTemplate.insert(EventInboxDocument.from(inbox))
+            true
+        } catch (e: DuplicateKeyException) {
+            false
+        }
 
     override fun tryAcquire(eventId: Long): Boolean {
         val result = mongoTemplate.findAndModify(
@@ -154,6 +158,33 @@ open class MongoEventInboxStore(
             EventInboxDocument::class.java,
         )
         return result.modifiedCount > 0
+    }
+
+    override fun requeue(eventId: Long, statuses: Set<EventInboxStatus>): Boolean {
+        if (statuses.isEmpty()) return false
+        val result = mongoTemplate.updateFirst(
+            Query(Criteria.where("_id").`is`(eventId).and("status").`in`(statuses)),
+            Update().set("status", EventInboxStatus.RECEIVED).set("attempt_count", 0),
+            EventInboxDocument::class.java,
+        )
+        return result.modifiedCount > 0
+    }
+
+    override fun requeueAll(
+        eventType: String,
+        statuses: Set<EventInboxStatus>,
+        attemptedFrom: Instant,
+        attemptedTo: Instant,
+    ): Int {
+        if (statuses.isEmpty()) return 0
+        val result = mongoTemplate.updateMulti(
+            Query(Criteria.where("event_type").`is`(eventType)
+                .and("status").`in`(statuses)
+                .and("last_attempted_at").gte(attemptedFrom).lt(attemptedTo)),
+            Update().set("status", EventInboxStatus.RECEIVED).set("attempt_count", 0),
+            EventInboxDocument::class.java,
+        )
+        return result.modifiedCount.toInt()
     }
 
     override fun tryAcquireOrdered(eventId: Long, partitionKey: Long): Boolean {

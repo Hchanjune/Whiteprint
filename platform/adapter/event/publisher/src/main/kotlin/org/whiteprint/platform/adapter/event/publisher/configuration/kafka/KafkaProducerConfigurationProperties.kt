@@ -7,7 +7,6 @@ data class KafkaProducerConfigurationProperties(
     var datasource: DataSourceProperties = DataSourceProperties(),
     var topicPolicy: TopicPolicy = TopicPolicy(),
     var producer: Producer = Producer(),
-    var publish: Publish = Publish(),
     var connectionValidation: ConnectionValidation = ConnectionValidation(),
 ) {
 
@@ -42,16 +41,5 @@ data class KafkaProducerConfigurationProperties(
         var compressionType: String = "lz4",
         var retries: Int = Int.MAX_VALUE,
     )
-
-    data class Publish(
-        var retry: Retry = Retry(),
-    ) {
-        data class Retry(
-            var maxAttempts: Long = 3L,
-            var backoffInterval: Long = 2000L,
-        )
-    }
-
-
 
 }

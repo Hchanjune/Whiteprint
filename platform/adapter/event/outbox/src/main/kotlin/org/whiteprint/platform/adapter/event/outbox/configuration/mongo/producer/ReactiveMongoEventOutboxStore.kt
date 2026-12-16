@@ -31,6 +31,7 @@ open class ReactiveMongoEventOutboxStore(
         if (pending.isEmpty()) return emptyList()
 
         val ids = pending.map { it.eventId }
+        val now = Instant.now()
         val claimQuery = Query(
             Criteria.where("_id").`in`(ids).and("status").`is`(EventOutboxStatus.PENDING)
         )
@@ -38,10 +39,12 @@ open class ReactiveMongoEventOutboxStore(
             claimQuery,
             Update().set("status", EventOutboxStatus.PROCESSING)
                 .inc("attempt_count", 1)
-                .set("last_attempted_at", Instant.now()),
+                .set("last_attempted_at", now),
             EventOutboxDocument::class.java,
         ).block()
-        return pending
+        return pending.map {
+            it.copy(status = EventOutboxStatus.PROCESSING, attemptCount = it.attemptCount + 1, lastAttemptedAt = now)
+        }
     }
 
     override fun markPublished(eventId: Long) = updateStatus(eventId, EventOutboxStatus.PUBLISHED)
@@ -52,6 +55,17 @@ open class ReactiveMongoEventOutboxStore(
         val result = reactiveMongoTemplate.updateMulti(
             Query(Criteria.where("status").`is`(EventOutboxStatus.PROCESSING)
                 .and("last_attempted_at").lt(olderThan)),
+            Update().set("status", EventOutboxStatus.PENDING),
+            EventOutboxDocument::class.java,
+        ).block()
+        return result?.modifiedCount?.toInt() ?: 0
+    }
+
+    override fun requeueFailed(attemptCount: Int, attemptedBefore: Instant): Int {
+        val result = reactiveMongoTemplate.updateMulti(
+            Query(Criteria.where("status").`is`(EventOutboxStatus.FAILED)
+                .and("attempt_count").`is`(attemptCount)
+                .and("last_attempted_at").lt(attemptedBefore)),
             Update().set("status", EventOutboxStatus.PENDING),
             EventOutboxDocument::class.java,
         ).block()

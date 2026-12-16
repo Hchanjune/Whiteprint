@@ -29,7 +29,7 @@
 | D1 | 인메모리 레인 폐기, **DB key 게이트** 채택 | 인메모리 구조는 인스턴스 경계를 못 넘음. k8s 오토스케일 전제. DB 게이트는 non-sticky(키가 인스턴스에 고정되지 않음 → 리밸런싱 불요, 스케일아웃 시 새 인스턴스가 claim 경쟁에 합류만 하면 됨) |
 | D2 | 락 단위 = **`partition_key` 단독** (`(eventType, key)` 아님) | 키는 서러게이트(TSID)라 단독으로 유일. 도메인 이벤트가 인과체인(다음 타입 이벤트는 이전 타입 처리 후 생성)이라 같은 키의 크로스타입 co-occur가 없음 → 동시성 손해 0. 가정이 깨져도 실패 방향이 "레이스 버그"가 아닌 "직렬화(느려짐)"인 fail-safe |
 | D3 | claim 원자화 = **키 단위 상호배제 락** + `PROCESSING` 상태가 처리 기간 동안 게이트 유지 | `NOT EXISTS` 검사만으로는 같은 키의 서로 다른 두 이벤트를 두 인스턴스가 동시에 claim하는 레이스가 남음(각자 다른 row라 row lock으로 안 막힘). 락은 claim 순간만 잡고, 이후는 영속화된 상태가 게이트 역할 |
-| D4 | **실패 정책: FAILED(재시도 대기) → 총 3회 실행 소진 시 DEAD(종결)** — 게이트는 `PROCESSING`+`FAILED`+`DEAD` 모두 검사(키 블로킹) | 실패 이벤트를 건너뛰면 순서 위반 → head-of-line 블로킹 감수. FAILED 는 backoff(30s→60s) 후 자동 재시도(조용함, WARN). DEAD 는 종결 — 알림([DeadEventNotifier] 전역 빈 + `onEventDead` 핸들러 훅)을 던지고 수동 복구(status='RECEIVED', attempt_count=0) 전까지 키 정지. 순서 포기(스킵)는 자동으로 일어나지 않는다. 멱등성은 순서의 대체재가 아니라 재시도(at-least-once)의 보완재 |
+| D4 | **실패 정책: FAILED(재시도 대기) → 총 3회 실행 소진 시 DEAD(종결)** — 게이트는 `PROCESSING`+`FAILED`+`DEAD` 모두 검사(키 블로킹) | 실패 이벤트를 건너뛰면 순서 위반 → head-of-line 블로킹 감수. FAILED 는 backoff(30s→60s) 후 자동 재시도(조용함, WARN). DEAD 는 종결 — 알림([DeadEventNotifier] 전역 빈 + `onEventDead` 핸들러 훅)을 던지고 운영자 재처리(`EventInboxReprocessor`) 전까지 키 정지. 순서 포기(스킵)는 자동으로 일어나지 않는다. 멱등성은 순서의 대체재가 아니라 재시도(at-least-once)의 보완재 |
 | D5 | **frontier 조회 필수**: 키당 최선두 1건만, 최고령 순 | 단순 `ORDER BY … LIMIT` 은 한 키의 백로그가 조회 윈도우를 침수시켜 다른 키를 기아 상태로 만듦. frontier 방식이면 윈도우가 "이벤트 N개"가 아니라 "서로 다른 키 N개"를 커버 |
 | D6 | **claim ≤ 빈 워커 슬롯**, 조회 LIMIT ≈ 빈 슬롯 × 2~3 | over-claim 금지: claim만 하고 큐에 쌓으면 타 인스턴스에 안 보여 밸런싱 파괴 + 인스턴스 사망 시 stale 폭탄. 여유분(×2~3)은 멀티 인스턴스 claim 경쟁 패배 흡수용 |
 | D7 | 처리 모드 3종 **opt-in**: `SERIAL`(기본=현행) / `PARALLEL` / `PARTITION_ORDERED` | 인박스는 범용 플랫폼 컴포넌트 — 게이트 비용을 전 핸들러에 강제하지 않음. per-key 게이트 비용은 핸들러 지연에 비례(ms 핸들러는 체감 없음, 분 단위 핸들러가 최악 케이스). 기본 SERIAL로 기존 서비스 하위호환 |
@@ -49,7 +49,7 @@ PARTITION_ORDERED 모드에서:
    한 키는 슬롯을 1개만 점유 가능하므로 독식 불가.
 5. **실패 시 키 블로킹 + 자동 재시도**: 예외 → FAILED(키 블로킹, backoff 30s→60s 후
    자동 RECEIVED 복귀) → 총 `maxAttempts`(기본 3)회 실행 소진 시 DEAD(키 블로킹 유지,
-   알림 발화, 수동 복구 전까지 정지). FAILED/DEAD 모두 게이트에 포함되어 순서가
+   알림 발화, 운영자가 `EventInboxReprocessor` 로 재처리하기 전까지 정지). FAILED/DEAD 모두 게이트에 포함되어 순서가
    자동으로 스킵되는 일은 없다.
 6. **장애 복구(하트비트)**: 처리 중인 이벤트는 30초마다 `last_attempted_at` 하트비트를
    갱신한다. stale 스캐너는 "하트비트가 `stale-timeout-millis`(기본 120초) 이상 끊긴
@@ -174,6 +174,5 @@ abstract class AbstractEventHandler<E: Event> {
 - DEAD 알림의 실제 채널 연동(슬랙/페이저 등) — 포트(`DeadEventNotifier`)까지는 구현됨,
   각 서비스가 빈으로 채널을 꽂으면 됨.
 - 외부 프로바이더별 동시 호출 상한(rate limit) 레이어 (D8).
-- 기존 인박스 조회/restore API를 "블로킹 키 복구" 운영 도구로 정비.
 - 초고빈도(초당 수만+) 스트림은 DB 인박스의 적용 경계 밖 — 해당 워크로드는
   브로커 네이티브 처리로 설계할 것.

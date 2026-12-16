@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit
  *
  * 실패 정책: 예외 발생 시 FAILED(재시도 대기) → backoff(30s→60s) 후 자동 재시도 →
  * 총 [maxAttempts]회 실행 소진 시 DEAD(종결·키 블로킹 유지) + [onEventDead] 알림.
- * DEAD 복구는 수동: status='RECEIVED', attempt_count=0 리셋.
+ * DEAD 복구는 운영자 몫: 원인을 고친 뒤 [org.whiteprint.platform.core.messaging.inbox.EventInboxReprocessor] 로 되돌린다.
  *
  * 생존 관리(하트비트): 처리 중인 이벤트는 30초마다 last_attempted_at 을 갱신한다.
  * stale 스캐너는 "하트비트가 staleTimeoutMillis(기본 120초) 이상 끊긴 PROCESSING"만
@@ -314,7 +314,7 @@ abstract class AbstractEventHandler<E: Event>: EventHandler<E>, ApplicationConte
             inboxStore.markDead(record.eventId)
             log.error(
                 "Inbox event DEAD — eventType={}, eventId={}, partitionKey={}, attempts={}. " +
-                    "수동 복구(status='RECEIVED', attempt_count=0) 전까지 이 키는 블로킹됩니다.",
+                    "재처리(EventInboxReprocessor) 전까지 이 키는 블로킹됩니다.",
                 record.eventType, record.eventId, record.partitionKey, attemptNumber, exception,
             )
             // 서비스 전역 알림(빈 등록 시) → 핸들러별 훅 순. 각각의 예외는 본 흐름을 못 깬다.

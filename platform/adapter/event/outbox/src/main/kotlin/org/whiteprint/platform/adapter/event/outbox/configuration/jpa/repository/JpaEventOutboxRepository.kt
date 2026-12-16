@@ -64,6 +64,22 @@ interface JpaEventOutboxRepository: JpaRepository<EventOutboxEntity, Long> {
         @Param("olderThan") olderThan: Instant,
     ): Int
 
+    /** 재시도 복귀 — 해당 횟수만큼 시도한 FAILED 중 백오프가 지난 행을 PENDING 으로. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+        UPDATE EventOutboxEntity e
+        SET e.status = :newStatus
+        WHERE e.status = :failedStatus
+          AND e.attemptCount = :attemptCount
+          AND e.lastAttemptedAt < :attemptedBefore
+    """)
+    fun requeueFailed(
+        @Param("failedStatus") failedStatus: EventOutboxStatus,
+        @Param("newStatus") newStatus: EventOutboxStatus,
+        @Param("attemptCount") attemptCount: Int,
+        @Param("attemptedBefore") attemptedBefore: Instant,
+    ): Int
+
     /** 정리 — PUBLISHED 중 오래된 행을 최대 limit 건. 인덱스 (status, occurred_at) 를 탄다. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(

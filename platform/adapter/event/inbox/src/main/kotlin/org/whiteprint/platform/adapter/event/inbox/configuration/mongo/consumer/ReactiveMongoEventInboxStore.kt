@@ -22,10 +22,13 @@ open class ReactiveMongoEventInboxStore(
     private val reactiveMongoTemplate: ReactiveMongoTemplate,
 ) : EventInboxStore {
 
-    override fun save(inbox: EventInbox): EventInbox {
-        reactiveMongoTemplate.save(EventInboxDocument.from(inbox)).block()
-        return inbox
-    }
+    override fun saveIfAbsent(inbox: EventInbox): Boolean =
+        try {
+            reactiveMongoTemplate.insert(EventInboxDocument.from(inbox)).block()
+            true
+        } catch (e: DuplicateKeyException) {
+            false
+        }
 
     override fun tryAcquire(eventId: Long): Boolean {
         val result = reactiveMongoTemplate.findAndModify(
@@ -149,6 +152,33 @@ open class ReactiveMongoEventInboxStore(
             EventInboxDocument::class.java,
         ).block()
         return (result?.modifiedCount ?: 0) > 0
+    }
+
+    override fun requeue(eventId: Long, statuses: Set<EventInboxStatus>): Boolean {
+        if (statuses.isEmpty()) return false
+        val result = reactiveMongoTemplate.updateFirst(
+            Query(Criteria.where("_id").`is`(eventId).and("status").`in`(statuses)),
+            Update().set("status", EventInboxStatus.RECEIVED).set("attempt_count", 0),
+            EventInboxDocument::class.java,
+        ).block()
+        return (result?.modifiedCount ?: 0) > 0
+    }
+
+    override fun requeueAll(
+        eventType: String,
+        statuses: Set<EventInboxStatus>,
+        attemptedFrom: Instant,
+        attemptedTo: Instant,
+    ): Int {
+        if (statuses.isEmpty()) return 0
+        val result = reactiveMongoTemplate.updateMulti(
+            Query(Criteria.where("event_type").`is`(eventType)
+                .and("status").`in`(statuses)
+                .and("last_attempted_at").gte(attemptedFrom).lt(attemptedTo)),
+            Update().set("status", EventInboxStatus.RECEIVED).set("attempt_count", 0),
+            EventInboxDocument::class.java,
+        ).block()
+        return result?.modifiedCount?.toInt() ?: 0
     }
 
     override fun tryAcquireOrdered(eventId: Long, partitionKey: Long): Boolean {

@@ -4,7 +4,6 @@ import io.github.hchanjune.omk.core.annotations.ManagedRepository
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.transaction.annotation.Transactional
-import org.whiteprint.platform.adapter.event.inbox.configuration.jpa.entity.EventInboxEntity
 import org.whiteprint.platform.adapter.event.inbox.configuration.jpa.repository.JpaEventInboxRepository
 import org.whiteprint.platform.core.messaging.inbox.EventInbox
 import org.whiteprint.platform.core.messaging.inbox.EventInboxStatus
@@ -16,11 +15,33 @@ open class JpaEventInboxStore(
     private val repository: JpaEventInboxRepository
 ): EventInboxStore {
 
+    /**
+     * `ON CONFLICT DO NOTHING` 한 문장이라 "있는지 확인"과 "넣기" 사이에 틈이 없다 —
+     * 두 소비자가 같은 이벤트를 동시에 넣어도 한쪽만 들어가고 다른 쪽은 예외 없이 0건이 된다.
+     */
     @Transactional
-    override fun save(inbox: EventInbox): EventInbox {
-        val entity = EventInboxEntity.from(inbox)
-        repository.save(entity)
-        return inbox
+    override fun saveIfAbsent(inbox: EventInbox): Boolean {
+        return repository.insertIfAbsent(
+            eventId = inbox.eventId,
+            traceId = inbox.traceId,
+            causationId = inbox.causationId,
+            occurredAt = inbox.occurredAt,
+            issuer = inbox.issuer,
+            producer = inbox.producer,
+            schemaVersion = inbox.schemaVersion,
+            partitionKey = inbox.partitionKey,
+            eventScope = inbox.eventScope.name,
+            eventType = inbox.eventType,
+            payload = inbox.payload,
+            payloadJson = inbox.payloadJson,
+            metadataJson = inbox.metadataJson,
+            status = inbox.status.name,
+            receivedAt = inbox.receivedAt,
+            processedAt = inbox.processedAt,
+            attemptCount = inbox.attemptCount,
+            lastAttemptedAt = inbox.lastAttemptedAt,
+            errorMessage = inbox.errorMessage,
+        ) > 0
     }
 
     @Transactional
@@ -133,5 +154,32 @@ open class JpaEventInboxStore(
             expectedStatus = EventInboxStatus.FAILED,
             newStatus = EventInboxStatus.RECEIVED,
         ) > 0
+    }
+
+    @Transactional
+    override fun requeue(eventId: Long, statuses: Set<EventInboxStatus>): Boolean {
+        if (statuses.isEmpty()) return false
+        return repository.requeue(
+            eventId = eventId,
+            statuses = statuses,
+            newStatus = EventInboxStatus.RECEIVED,
+        ) > 0
+    }
+
+    @Transactional
+    override fun requeueAll(
+        eventType: String,
+        statuses: Set<EventInboxStatus>,
+        attemptedFrom: Instant,
+        attemptedTo: Instant,
+    ): Int {
+        if (statuses.isEmpty()) return 0
+        return repository.requeueAll(
+            eventType = eventType,
+            statuses = statuses,
+            newStatus = EventInboxStatus.RECEIVED,
+            attemptedFrom = attemptedFrom,
+            attemptedTo = attemptedTo,
+        )
     }
 }

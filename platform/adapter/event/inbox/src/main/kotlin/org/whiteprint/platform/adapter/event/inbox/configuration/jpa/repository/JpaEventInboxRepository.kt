@@ -12,6 +12,42 @@ import java.time.Instant
 @Repository
 interface JpaEventInboxRepository: JpaRepository<EventInboxEntity, Long> {
 
+    /** 수신 기록 — event_id 가 없을 때만 넣는다. 이미 있으면 0건(기존 행은 그대로). */
+    @Modifying
+    @Query(value = """
+        INSERT INTO event_inbox (
+            event_id, trace_id, causation_id, occurred_at, issuer, producer, schema_version,
+            partition_key, event_scope, event_type, payload, payload_json, metadata_json,
+            status, received_at, processed_at, attempt_count, last_attempted_at, error_message
+        ) VALUES (
+            :eventId, :traceId, :causationId, :occurredAt, :issuer, :producer, :schemaVersion,
+            :partitionKey, :eventScope, :eventType, :payload, :payloadJson, :metadataJson,
+            :status, :receivedAt, :processedAt, :attemptCount, :lastAttemptedAt, :errorMessage
+        )
+        ON CONFLICT (event_id) DO NOTHING
+    """, nativeQuery = true)
+    fun insertIfAbsent(
+        eventId: Long,
+        traceId: String,
+        causationId: String?,
+        occurredAt: Instant,
+        issuer: String,
+        producer: String,
+        schemaVersion: String,
+        partitionKey: Long,
+        eventScope: String,
+        eventType: String,
+        payload: ByteArray,
+        payloadJson: String,
+        metadataJson: String,
+        status: String,
+        receivedAt: Instant,
+        processedAt: Instant?,
+        attemptCount: Int,
+        lastAttemptedAt: Instant?,
+        errorMessage: String?,
+    ): Int
+
     fun findAllByTraceId(traceId: String): List<EventInboxEntity>
 
     fun findAllByCausationId(causationId: String): List<EventInboxEntity>
@@ -184,6 +220,39 @@ interface JpaEventInboxRepository: JpaRepository<EventInboxEntity, Long> {
         newStatus: EventInboxStatus,
     ): Int
 
+    /** 재처리 복귀(단건) — 대상 상태일 때만 RECEIVED 로, 시도 횟수는 0 으로. */
+    @Modifying
+    @Query("""
+        UPDATE EventInboxEntity e
+        SET e.status = :newStatus,
+            e.attemptCount = 0
+        WHERE e.eventId = :eventId
+          AND e.status IN :statuses
+    """)
+    fun requeue(
+        eventId: Long,
+        statuses: Collection<EventInboxStatus>,
+        newStatus: EventInboxStatus,
+    ): Int
+
+    /** 재처리 복귀(일괄) — 이벤트 타입 + 마지막 시도 시각 구간. */
+    @Modifying
+    @Query("""
+        UPDATE EventInboxEntity e
+        SET e.status = :newStatus,
+            e.attemptCount = 0
+        WHERE e.eventType = :eventType
+          AND e.status IN :statuses
+          AND e.lastAttemptedAt >= :attemptedFrom
+          AND e.lastAttemptedAt < :attemptedTo
+    """)
+    fun requeueAll(
+        eventType: String,
+        statuses: Collection<EventInboxStatus>,
+        newStatus: EventInboxStatus,
+        attemptedFrom: Instant,
+        attemptedTo: Instant,
+    ): Int
 
     /** 정리 — COMPLETED 중 오래된 행을 최대 limit 건. 인덱스 (status, processed_at) 를 탄다. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)

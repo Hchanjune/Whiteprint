@@ -20,6 +20,9 @@ dependencies {
     api("org.springframework.kafka:spring-kafka")
 
     implementation("org.slf4j:slf4j-api")
+
+    // 전달 결과 전파 단위 검증(KafkaTemplate 목 — 브로커 불필요)
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
 }
 
 kotlin {

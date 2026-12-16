@@ -88,15 +88,15 @@ RECEIVED → PROCESSING ── 성공 → COMPLETED
              … 총 maxAttempts 회 실행까지 반복 …
                ↓ 마지막 실행도 실패
              DEAD     (키 블로킹 유지 · ERROR 로그 · 🔔 알림)
-               ↓ 수동 복구만
-             status='RECEIVED', attempt_count=0
+               ↓ 운영자가 재처리 요청(§6 DEAD 재처리)
+             RECEIVED · attempt_count=0
 ```
 
 | 실행 회차 | 실패 시 | 다음 재시도까지 |
 |---|---|---|
 | 1 | FAILED | 30초 |
 | 2 | FAILED | 60초 |
-| 3 (=maxAttempts) | **DEAD** | — (수동 복구) |
+| 3 (=maxAttempts) | **DEAD** | — (운영자 재처리) |
 
 - PARTITION_ORDERED 에서 FAILED/DEAD 는 **해당 키의 후속 이벤트를 전부 정지**시킨다
   (순서 보장 — 실패 이벤트를 건너뛰지 않음). 다른 키는 영향 없음.
@@ -149,19 +149,46 @@ SELECT event_id, event_type, status FROM event_inbox
 WHERE partition_key = :key ORDER BY event_id;
 ```
 
-### DEAD 복구 (수동)
+### DEAD 재처리
 
-원인을 수정한 뒤:
+원인을 수정한 뒤 `EventInboxReprocessor` 빈으로 되돌린다(인박스 자동 구성이 등록한다):
 
-```sql
-UPDATE event_inbox
-SET status = 'RECEIVED', attempt_count = 0
-WHERE event_id = :eventId;   -- 0.5초 내 폴러가 픽업, 그 키의 순서 유지한 채 재개
+```kotlin
+interface EventInboxReprocessor {
+    fun reprocess(eventId: Long, includeFailed: Boolean = false): Boolean
+    fun reprocessAll(eventType: String, from: Instant, to: Instant, includeFailed: Boolean = false): Int
+}
 ```
 
-- `attempt_count = 0` 리셋을 잊으면 다음 실패 즉시 다시 DEAD 가 된다.
+- 되돌린 행은 `RECEIVED` · `attempt_count = 0` 이 된다 — 0.5초 내 폴러가 집어 가고, 재시도 횟수를 처음부터 다시 쓴다.
+  PARTITION_ORDERED 면 그 키의 순서를 유지한 채 재개된다.
+- `error_message` 는 지우지 않는다(마지막 실패 기록). 다음 실패가 덮어쓴다.
+- 대상은 기본 **DEAD 만**. `includeFailed = true` 면 재시도 대기 중인 FAILED 도 백오프를 기다리지 않고 되돌린다.
+  `RECEIVED` · `PROCESSING` · `COMPLETED` 는 어떤 경우에도 건드리지 않는다(완료된 이벤트는 다시 돌지 않는다).
+- 일괄(`reprocessAll`)의 기간은 **마지막 실패 시각**(`last_attempted_at`) 기준 `from` 이상 `to` 미만이다 —
+  "장애가 난 14:00~15:00 에 DEAD 가 된 `user.created` 전부" 같은 요청에 쓴다.
+- 호출마다 INFO 로그(대상·되돌린 건수)가 남는다.
+- **플랫폼은 빈만 제공한다.** 운영자가 부를 엔드포인트와 권한 검사는 서비스가 만든다:
+
+```kotlin
+@RestController
+@RequestMapping("/admin/inbox")
+class InboxAdminController(private val reprocessor: EventInboxReprocessor) {
+
+    @PostMapping("/{eventId}/reprocess")   // 권한 검사는 서비스의 어드민 규칙대로
+    fun reprocess(@PathVariable eventId: Long): Map<String, Boolean> =
+        mapOf("requeued" to reprocessor.reprocess(eventId))
+}
+```
+
 - 이벤트를 **포기하고 키만 풀고 싶으면**(순서 위반을 의식적으로 수용) 해당 행을
   DELETE 하거나 COMPLETED 로 마킹 — 이 결정은 자동화하지 않고 항상 사람이 한다.
+
+### 중복 수신
+
+인박스는 같은 eventId 를 **없을 때만** 기록한다. Kafka 가 같은 메시지를 다시 전달하거나(리밸런스, 오프셋 커밋 전 재시작)
+발행 쪽이 재시도로 한 번 더 보내도, 이미 있는 행은 상태·시도 횟수·오류 기록이 그대로 유지되고 다시 처리되지 않는다.
+두 소비자가 동시에 같은 이벤트를 넣어도 한쪽만 들어간다. 중복 수신은 정상 상황이라 DEBUG 로그만 남는다.
 
 ### 하트비트 / stale 동작 요약
 
@@ -197,8 +224,8 @@ adapter:
 
 | 대상 | 지우는 것 | 남기는 것 |
 |---|---|---|
-| outbox | `PUBLISHED` | `PENDING` · `PROCESSING` · `FAILED`(발행 실패 조사 근거) |
-| inbox | `COMPLETED` | `RECEIVED` · `PROCESSING` · `FAILED` · `DEAD`(수동 복구 대상) |
+| outbox | `PUBLISHED` | `PENDING` · `PROCESSING` · `FAILED`(재시도 대기 또는 재시도 소진 — 조사 근거) |
+| inbox | `COMPLETED` | `RECEIVED` · `PROCESSING` · `FAILED` · `DEAD`(재처리 대상) |
 
 - ⚠ **inbox retention 은 브로커 보관 기간(Kafka retention)보다 길게.** 인박스 행은 eventId 중복 수신 차단에도 쓰인다 — 먼저 지우면 브로커가 재전달한 옛 이벤트를 새 것으로 받아 다시 처리한다. 기본 14일 = Kafka 기본 7일의 2배.
 - retention 최소 1일, batch-size·max-batches-per-run 양수 — 어기면 기동 실패.
@@ -215,5 +242,5 @@ adapter:
 | 커넥션 풀 = 워커풀 | 커넥션 기근으로 처리 지연 | Hikari ≥ workerPoolSize + 여유 |
 | SERIAL 인데 순서 기대 | SERIAL 은 순서 보장 안 함 — 복제본이 여럿이면 인스턴스끼리 병렬, 실패 건은 backoff 뒤 재시도라 단일 인스턴스에서도 뒤집힘 | 순서 필요하면 PARTITION_ORDERED |
 | PARTITION_ORDERED 로 타입 간 순서 기대 | 같은 키라도 **다른 eventType 끼리는 순서 무보장**(동시에만 안 돎) | 타입 간 순서가 필요하면 이벤트에 시각·버전을 실어 처리 쪽에서 비교 |
-| DEAD 복구 시 attempt_count 미리셋 | 복구 후 첫 실패에 즉시 재-DEAD | 복구 SQL 에 `attempt_count = 0` 포함 |
+| DEAD 를 SQL 로 직접 되돌리며 attempt_count 미리셋 | 복구 후 첫 실패에 즉시 재-DEAD | `EventInboxReprocessor` 로 되돌린다(시도 횟수를 0 으로 맞춘다) |
 | 게이트는 키 전역 | 같은 key 면 **다른 eventType 이라도** 동시 처리 안 됨 | 의도된 동작(fail-safe) — 인과체인이면 영향 없음 |

@@ -209,6 +209,8 @@ class KafkaProducerConfiguration(
             eventEnveloper = eventEnveloper,
             producer = producer,
             claimTimeoutMillis = publisherProperties.claimTimeoutMillis,
+            publishTimeoutMillis = publisherProperties.publishTimeoutMillis,
+            retry = publisherProperties.retry,
         )
 
 }
