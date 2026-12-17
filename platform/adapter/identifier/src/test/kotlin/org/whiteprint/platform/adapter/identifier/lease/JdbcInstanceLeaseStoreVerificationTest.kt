@@ -28,6 +28,7 @@ class JdbcInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
     private val testDb = "whiteprint_identifier_lease_test"
 
     private var available = false
+    private var unavailableBecause: Throwable? = null
     private lateinit var dataSource: HikariDataSource
     override lateinit var store: InstanceLeaseStore
 
@@ -44,12 +45,12 @@ class JdbcInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
             dataSource = HikariDataSource().apply {
                 jdbcUrl = "jdbc:postgresql://$host:$port/$testDb"
                 username = user
-                this.password = password
+                this.password = this@JdbcInstanceLeaseStoreVerificationTest.password
                 maximumPoolSize = 20
                 isAutoCommit = false
             }
             store = JdbcInstanceLeaseStore(dataSource).also { it.initializeSchema() }
-        }.isSuccess
+        }.onFailure { unavailableBecause = it }.isSuccess
     }
 
     @AfterAll
@@ -65,7 +66,7 @@ class JdbcInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
 
     @BeforeEach
     fun requirePostgres() {
-        assumeTrue(available, "로컬 Postgres($host:$port) 접속 불가 — 검증 skip")
+        assumeTrue(available, "로컬 Postgres($host:$port) 접속 불가 — 검증 skip ($unavailableBecause / ${unavailableBecause?.cause} / ${unavailableBecause?.cause?.suppressed?.firstOrNull()})")
     }
 
     @Test

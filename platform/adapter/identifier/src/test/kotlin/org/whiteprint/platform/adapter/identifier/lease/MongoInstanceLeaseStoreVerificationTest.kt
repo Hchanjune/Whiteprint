@@ -29,6 +29,7 @@ class ReactiveMongoInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContra
 
     private val testDb = "whiteprint_identifier_lease_reactive_test"
     private var available = false
+    private var unavailableBecause: Throwable? = null
     private lateinit var client: com.mongodb.reactivestreams.client.MongoClient
     override lateinit var store: InstanceLeaseStore
 
@@ -39,7 +40,7 @@ class ReactiveMongoInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContra
             Mono.from(client.getDatabase(testDb).drop()).block(Duration.ofSeconds(5))
             Mono.from(client.getDatabase(testDb).runCommand(Document("ping", 1))).block(Duration.ofSeconds(5))
             store = MongoInstanceLeaseStore.of(ReactiveMongoTemplate(SimpleReactiveMongoDatabaseFactory(client, testDb)))
-        }.isSuccess
+        }.onFailure { unavailableBecause = it }.isSuccess
     }
 
     @AfterAll
@@ -53,7 +54,7 @@ class ReactiveMongoInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContra
 
     @BeforeEach
     fun requireMongo() {
-        assumeTrue(available, "로컬 Mongo($mongoHost:$mongoPort) 접속 불가 — 검증 skip")
+        assumeTrue(available, "로컬 Mongo($mongoHost:$mongoPort) 접속 불가 — 검증 skip ($unavailableBecause)")
     }
 }
 
@@ -63,6 +64,7 @@ class MongoInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
 
     private val testDb = "whiteprint_identifier_lease_test"
     private var available = false
+    private var unavailableBecause: Throwable? = null
     private lateinit var client: com.mongodb.client.MongoClient
     override lateinit var store: InstanceLeaseStore
 
@@ -73,7 +75,7 @@ class MongoInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
             client.getDatabase(testDb).drop()
             client.getDatabase(testDb).runCommand(Document("ping", 1))
             store = MongoInstanceLeaseStore.of(MongoTemplate(SimpleMongoClientDatabaseFactory(client, testDb)))
-        }.isSuccess
+        }.onFailure { unavailableBecause = it }.isSuccess
     }
 
     @AfterAll
@@ -87,6 +89,6 @@ class MongoInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
 
     @BeforeEach
     fun requireMongo() {
-        assumeTrue(available, "로컬 Mongo($mongoHost:$mongoPort) 접속 불가 — 검증 skip")
+        assumeTrue(available, "로컬 Mongo($mongoHost:$mongoPort) 접속 불가 — 검증 skip ($unavailableBecause)")
     }
 }

@@ -29,6 +29,7 @@ class RedisInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
     private val prefix = "whiteprint:test:identifier-lease:${UUID.randomUUID()}"
 
     private var available = false
+    private var unavailableBecause: Throwable? = null
     private lateinit var connectionFactory: LettuceConnectionFactory
     override lateinit var store: InstanceLeaseStore
 
@@ -45,7 +46,7 @@ class RedisInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
             connectionFactory = LettuceConnectionFactory(server, clientOptions).apply { afterPropertiesSet(); start() }
             connectionFactory.connection.use { it.ping() }
             store = RedisInstanceLeaseStore(connectionFactory, prefix)
-        }.isSuccess
+        }.onFailure { unavailableBecause = it }.isSuccess
     }
 
     @AfterAll
@@ -60,6 +61,6 @@ class RedisInstanceLeaseStoreVerificationTest : InstanceLeaseStoreContract() {
 
     @BeforeEach
     fun requireRedis() {
-        assumeTrue(available, "로컬 Redis($host:$port) 접속 불가 — 검증 skip")
+        assumeTrue(available, "로컬 Redis($host:$port) 접속 불가 — 검증 skip ($unavailableBecause)")
     }
 }
