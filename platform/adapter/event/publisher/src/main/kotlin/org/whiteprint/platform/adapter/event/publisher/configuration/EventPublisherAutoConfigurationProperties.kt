@@ -16,7 +16,8 @@ data class EventPublisherAutoConfigurationProperties(
 ) {
     /**
      * FAILED 가 된 아웃박스 행의 자동 재시도.
-     * - [maxAttempts]: 총 시도 횟수 상한(첫 시도 포함). 이만큼 시도하고도 실패하면 FAILED 로 남는다(ERROR 로그). 1 이면 재시도하지 않는다.
+     * - [maxAttempts]: 총 시도 횟수 상한(첫 시도 포함). 이만큼 시도하고도 실패하면 DEAD 로 끝난다(ERROR 로그). 1 이면 재시도하지 않는다.
+     *   재시도 대기(FAILED) 중에는 같은 파티션 키의 뒤 이벤트가 기다리고, DEAD 가 되면 그 이벤트를 건너뛰고 나간다.
      * - n 번째 시도가 실패한 뒤 대기 = [backoffMillis] × [backoffMultiplier]^(n-1), 최대 [maxBackoffMillis].
      *   기본값이면 30초 → 1분 → 2분 → 4분 → 8분 → 이후 10분씩, 모두 합쳐 약 55분 동안 다시 시도한다.
      */

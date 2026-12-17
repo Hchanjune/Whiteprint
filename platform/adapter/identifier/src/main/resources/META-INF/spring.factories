@@ -1,2 +1,5 @@
 org.springframework.boot.EnvironmentPostProcessor=\
   org.whiteprint.platform.adapter.identifier.TsidNodeIdEnvironmentPostProcessor
+
+org.springframework.context.ApplicationContextInitializer=\
+  org.whiteprint.platform.adapter.identifier.lease.InstanceLeaseBootstrap

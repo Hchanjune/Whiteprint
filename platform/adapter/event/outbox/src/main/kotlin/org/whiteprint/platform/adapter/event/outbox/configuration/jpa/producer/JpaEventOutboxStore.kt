@@ -50,6 +50,19 @@ open class JpaEventOutboxStore(
     }
 
     @Transactional
+    override fun markDead(eventId: Long) {
+        repository.updateStatus(eventId, EventOutboxStatus.DEAD)
+    }
+
+    @Transactional
+    override fun markExhaustedDead(maxAttempts: Int): Int =
+        repository.markExhaustedDead(
+            failedStatus = EventOutboxStatus.FAILED,
+            deadStatus = EventOutboxStatus.DEAD,
+            maxAttempts = maxAttempts,
+        )
+
+    @Transactional
     override fun resetStaleProcessing(olderThan: Instant): Int {
         return repository.resetStaleProcessing(
             processingStatus = EventOutboxStatus.PROCESSING,

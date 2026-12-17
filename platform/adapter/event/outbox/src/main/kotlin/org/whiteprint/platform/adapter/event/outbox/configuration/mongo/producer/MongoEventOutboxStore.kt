@@ -1,7 +1,6 @@
 package org.whiteprint.platform.adapter.event.outbox.configuration.mongo.producer
 
 import io.github.hchanjune.omk.core.annotations.ManagedRepository
-import org.springframework.data.domain.Sort
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.data.mongodb.core.query.Criteria
 import org.springframework.data.mongodb.core.query.Query
@@ -12,6 +11,7 @@ import org.whiteprint.platform.core.messaging.outbox.EventOutbox
 import org.whiteprint.platform.core.messaging.outbox.EventOutboxStatus
 import org.whiteprint.platform.core.messaging.outbox.EventOutboxStore
 import java.time.Instant
+import java.util.UUID
 
 @ManagedRepository
 open class MongoEventOutboxStore(
@@ -25,32 +25,36 @@ open class MongoEventOutboxStore(
     }
 
     override fun claimPending(limit: Int): List<EventOutbox> {
-        val findQuery = Query(Criteria.where("status").`is`(EventOutboxStatus.PENDING))
-            .with(Sort.by("occurred_at").ascending())
-            .limit(limit)
-        val pending = mongoTemplate.find(findQuery, EventOutboxDocument::class.java)
-        if (pending.isEmpty()) return emptyList()
+        val collection = mongoTemplate.getCollectionName(EventOutboxDocument::class.java)
+        val headIds = mongoTemplate
+            .aggregate(MongoOutboxClaim.orderedHeads(limit), collection, org.bson.Document::class.java)
+            .mappedResults.map { (it["head_id"] as Number).toLong() }
+        val unorderedIds = mongoTemplate.find(MongoOutboxClaim.unorderedPending(limit), EventOutboxDocument::class.java)
+            .map { it.eventId }
+        val ids = MongoOutboxClaim.pick(headIds, unorderedIds, limit)
+        if (ids.isEmpty()) return emptyList()
 
-        val ids = pending.map { it.eventId }
-        val now = Instant.now()
-        val claimQuery = Query(
-            Criteria.where("_id").`in`(ids).and("status").`is`(EventOutboxStatus.PENDING)
-        )
+        val token = UUID.randomUUID().toString()
         mongoTemplate.updateMulti(
-            claimQuery,
-            Update().set("status", EventOutboxStatus.PROCESSING)
-                .inc("attempt_count", 1)
-                .set("last_attempted_at", now),
+            MongoOutboxClaim.claimQuery(ids),
+            MongoOutboxClaim.claimUpdate(token, Instant.now()),
             EventOutboxDocument::class.java,
         )
-        return pending.map {
-            it.copy(status = EventOutboxStatus.PROCESSING, attemptCount = it.attemptCount + 1, lastAttemptedAt = now)
-        }
+        return mongoTemplate.find(MongoOutboxClaim.claimedQuery(ids, token), EventOutboxDocument::class.java)
     }
 
     override fun markPublished(eventId: Long) = updateStatus(eventId, EventOutboxStatus.PUBLISHED)
 
     override fun markFailed(eventId: Long) = updateStatus(eventId, EventOutboxStatus.FAILED)
+
+    override fun markDead(eventId: Long) = updateStatus(eventId, EventOutboxStatus.DEAD)
+
+    override fun markExhaustedDead(maxAttempts: Int): Int =
+        mongoTemplate.updateMulti(
+            MongoOutboxClaim.exhaustedQuery(maxAttempts),
+            Update().set("status", EventOutboxStatus.DEAD),
+            EventOutboxDocument::class.java,
+        ).modifiedCount.toInt()
 
     override fun resetStaleProcessing(olderThan: Instant): Int {
         val result = mongoTemplate.updateMulti(

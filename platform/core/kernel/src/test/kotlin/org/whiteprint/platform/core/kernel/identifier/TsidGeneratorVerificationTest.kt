@@ -92,4 +92,75 @@ class TsidGeneratorVerificationTest {
         val normal = (TsidGenerator.generate(7L) ushr sequenceBits) and nodeMask
         assertEquals(7L, normal)
     }
+
+    // ---------- NodeIdSource (인스턴스 번호 임차) ----------
+
+    private fun nodeOf(id: Long): Long = (id ushr 12) and 1023L
+
+    @Test
+    @DisplayName("NodeIdSource 를 심으면 무인자 generate 가 그 번호로 만든다")
+    fun sourceSuppliesNodeId() {
+        try {
+            TsidGenerator.configure(TsidGenerator.NodeIdSource { 37L })
+            assertEquals(37L, nodeOf(TsidGenerator.generate()))
+        } finally {
+            TsidGenerator.configure(0)
+        }
+    }
+
+    @Test
+    @DisplayName("NodeIdSource 가 거부하면 id 를 만들지 않고 예외가 나간다 — 임차 전·상실")
+    fun sourceRefusalPropagates() {
+        try {
+            TsidGenerator.configure(TsidGenerator.NodeIdSource { throw IllegalStateException("임차 없음") })
+            val failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) {
+                TsidGenerator.generate()
+            }
+            assertEquals("임차 없음", failure.message)
+            // 노드 번호를 명시하는 오버로드는 공급자와 무관하다.
+            assertEquals(5L, nodeOf(TsidGenerator.generate(5L)))
+        } finally {
+            TsidGenerator.configure(0)
+        }
+    }
+
+    @Test
+    @DisplayName("만드는 사이에 번호를 잃으면 그 id 는 버려진다 — 생성 뒤에도 한 번 더 확인한다")
+    fun idIsDiscardedWhenNodeIdIsLostDuringGeneration() {
+        try {
+            // 첫 확인은 통과, 생성 뒤 확인에서 거부 = 확인과 채번 사이에 임차가 끝난 상황.
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            TsidGenerator.configure(TsidGenerator.NodeIdSource {
+                if (calls.incrementAndGet() == 1) 9L else throw IllegalStateException("그 사이 임차가 끝났다")
+            })
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) { TsidGenerator.generate() }
+            assertEquals(2, calls.get())
+        } finally {
+            TsidGenerator.configure(0)
+        }
+    }
+
+    @Test
+    @DisplayName("만드는 사이에 번호가 바뀌면 새 번호로 다시 만든다")
+    fun regeneratesWhenNodeIdChangesDuringGeneration() {
+        try {
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            TsidGenerator.configure(TsidGenerator.NodeIdSource { if (calls.incrementAndGet() == 1) 9L else 10L })
+            assertEquals(10L, nodeOf(TsidGenerator.generate()))
+        } finally {
+            TsidGenerator.configure(0)
+        }
+    }
+
+    @Test
+    @DisplayName("고정 번호로 다시 설정하면 NodeIdSource 는 해제된다")
+    fun configuringFixedNodeIdClearsSource() {
+        TsidGenerator.configure(TsidGenerator.NodeIdSource { throw IllegalStateException("x") })
+        TsidGenerator.configure(3)
+        try {
+            assertEquals(3L, nodeOf(TsidGenerator.generate()))
+        } finally {
+            TsidGenerator.configure(0)
+        }
+    }
 }

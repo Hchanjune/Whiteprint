@@ -18,3 +18,9 @@ CREATE TABLE event_outbox (
 );
 
 CREATE INDEX idx_event_outbox_status_occurred_at ON event_outbox(status, occurred_at);
+
+-- 파티션 키별 발행 순서 — claim 이 "같은 키에 더 앞선(event_id 가 작은) 끝나지 않은 행이 있는가"를 이 인덱스로 확인한다.
+-- 끝나지 않은 행(PENDING·PROCESSING·FAILED)만 담는 부분 인덱스라 작다.
+-- 이미 운영 중인 테이블에는: CREATE INDEX CONCURRENTLY IF NOT EXISTS ... (트랜잭션 밖에서)
+CREATE INDEX idx_event_outbox_unfinished_key_order ON event_outbox(partition_key, event_id)
+    WHERE status IN ('PENDING', 'PROCESSING', 'FAILED');

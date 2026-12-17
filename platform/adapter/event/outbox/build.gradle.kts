@@ -25,6 +25,8 @@ dependencies {
 
     // 재시도 복귀·claim 실측 검증(로컬 Postgres/Mongo 필요 — 접속 불가 시 자동 skip)
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    // 폴러 여러 대 + 실제 스토어로 파티션 키별 발행 순서를 검증한다
+    testImplementation(project(":platform:adapter:event:publisher"))
     testImplementation("org.postgresql:postgresql")
     testImplementation("org.springframework.data:spring-data-mongodb")
     testImplementation("org.mongodb:mongodb-driver-sync")

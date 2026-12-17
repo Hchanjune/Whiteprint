@@ -41,14 +41,51 @@ object TsidGenerator {
     @Volatile
     private var configuredNodeId: Long = 0
 
-    /** 부팅 시 1회. 스프링 배선은 `adapter/identifier` 가 한다. */
+    /**
+     * 노드 번호가 **실행 중에 바뀌거나 사라질 수 있을 때** 쓰는 공급자(인스턴스 번호 임차).
+     *
+     * [current] 는 지금 써도 되는 노드 번호를 돌려주고, 쓸 수 없으면(임차 전·임차 상실) **예외를 던진다.**
+     * 그 판단(임차 유효 시각 등)은 구현의 몫이고, 커널은 값만 받아 쓴다.
+     */
+    fun interface NodeIdSource {
+        fun current(): Long
+    }
+
+    @Volatile
+    private var nodeIdSource: NodeIdSource? = null
+
+    /** 부팅 시 1회. 스프링 배선은 `adapter/identifier` 가 한다. 고정 번호로 되돌리므로 [NodeIdSource] 는 해제된다. */
     fun configure(nodeId: Long) {
         require(nodeId in 0..MAX_NODE_ID) { "nodeId 는 0..$MAX_NODE_ID 범위여야 한다: $nodeId" }
         configuredNodeId = nodeId
+        nodeIdSource = null
     }
 
-    /** 설정된 노드 번호로 생성한다. 설정 전이면 0 이다 — 그 강제는 어댑터의 몫이다. */
-    fun generate(): Long = generate(configuredNodeId)
+    /**
+     * 무인자 [generate] 가 고정 번호 대신 [source] 에 매번 물어보게 한다.
+     * 노드 번호를 명시하는 [generate] 오버로드에는 영향이 없다.
+     */
+    fun configure(source: NodeIdSource) {
+        nodeIdSource = source
+    }
+
+    /**
+     * 설정된 노드 번호로 생성한다. 설정 전이면 0 이다 — 그 강제는 어댑터의 몫이다.
+     *
+     * [NodeIdSource] 가 설정돼 있으면 **생성 전과 후에 한 번씩** 물어본다. 뒤의 확인이 요점이다 —
+     * 앞에서만 확인하면 확인과 시각 채번 사이에 프로세스가 멈췄다 깨어났을 때(GC 등), 이미 남에게 넘어간
+     * 노드 번호로 "지금" 시각의 id 를 만들 수 있다. 만든 뒤에도 같은 번호가 유효하면, 그 id 의 시각은
+     * 번호를 쥐고 있던 구간 안에 있다. 유효하지 않으면 예외가 나가고 그 id 는 버려진다.
+     */
+    fun generate(): Long {
+        val source = nodeIdSource ?: return generate(configuredNodeId)
+        while (true) {
+            val nodeId = source.current()
+            val id = generate(nodeId)
+            if (source.current() == nodeId) return id
+            // 그 사이 노드 번호가 바뀌었다(다른 슬롯을 다시 임차) — 새 번호로 다시 만든다.
+        }
+    }
 
     /**
      * String 기반 nodeId: 호스트명이나 IP 등을 해싱하여 10비트 숫자로 변환.

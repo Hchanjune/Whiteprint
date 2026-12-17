@@ -40,19 +40,32 @@ class ScheduledEventPollerTest {
         override val lastAttemptedAt: Instant? = null
     }
 
-    private class RecordingStore(private val claimed: List<EventOutbox>) : EventOutboxStore {
+    /** [batches] 를 claim 호출마다 하나씩 내준다. 다 내주면 빈 목록이다. */
+    private class RecordingStore(vararg batches: List<EventOutbox>) : EventOutboxStore {
+        private val remaining = ArrayDeque(batches.toList())
         val published = mutableListOf<Long>()
         val failed = mutableListOf<Long>()
+        val dead = mutableListOf<Long>()
         val requeueCalls = mutableListOf<Pair<Int, Instant>>()
+        val exhaustedCalls = mutableListOf<Int>()
+        var claimCalls = 0
 
         override fun save(outbox: EventOutbox): EventOutbox = outbox
-        override fun claimPending(limit: Int): List<EventOutbox> = claimed
+        override fun claimPending(limit: Int): List<EventOutbox> {
+            claimCalls++
+            return remaining.removeFirstOrNull() ?: emptyList()
+        }
         override fun markPublished(eventId: Long) { published += eventId }
         override fun markFailed(eventId: Long) { failed += eventId }
+        override fun markDead(eventId: Long) { dead += eventId }
         override fun resetStaleProcessing(olderThan: Instant): Int = 0
         override fun requeueFailed(attemptCount: Int, attemptedBefore: Instant): Int {
             requeueCalls += attemptCount to attemptedBefore
             return 1
+        }
+        override fun markExhaustedDead(maxAttempts: Int): Int {
+            exhaustedCalls += maxAttempts
+            return 0
         }
     }
 
@@ -196,15 +209,51 @@ class ScheduledEventPollerTest {
     @Test
     @DisplayName("잡은 것이 없으면 아무것도 하지 않는다")
     fun doesNothingWhenNothingClaimed() {
-        val store = RecordingStore(emptyList())
+        val store = RecordingStore()
 
         assertEquals(0, poller(store, publisherOf { throw AssertionError("must not publish") }).pollOnce())
     }
 
     @Test
+    @DisplayName("한 번의 실행은 잡을 것이 없을 때까지 배치를 이어서 돌린다 — 같은 키의 다음 이벤트가 다음 주기를 기다리지 않는다")
+    fun drainsBatchesUntilNothingIsClaimed() {
+        val store = RecordingStore(listOf(Row(1), Row(2)), listOf(Row(3)))
+        val sent = mutableListOf<Long>()
+
+        val polled = poller(store, publisherOf { envelope -> sent += envelope.eventId; delivered }).pollOnce()
+
+        assertEquals(3, polled)
+        assertEquals(listOf(1L, 2L, 3L), sent)
+        assertEquals(listOf(1L, 2L, 3L), store.published)
+        assertEquals(3, store.claimCalls, "빈 배치를 만나면 멈춘다")
+    }
+
+    @Test
+    @DisplayName("재시도를 모두 쓴 이벤트는 FAILED 가 아니라 DEAD 로 끝난다 — 같은 키의 뒤 이벤트를 막지 않게")
+    fun marksDeadWhenRetriesAreExhausted() {
+        val store = RecordingStore(listOf(Row(1, attemptCount = 2), Row(2, attemptCount = 3)))
+        val publisher = publisherOf { CompletableFuture.failedFuture(IllegalStateException("broker down")) }
+
+        poller(store, publisher, retry = Retry(maxAttempts = 3)).pollOnce()
+
+        assertEquals(listOf(1L), store.failed)
+        assertEquals(listOf(2L), store.dead)
+    }
+
+    @Test
+    @DisplayName("재시도 스케줄러는 재시도가 끝났는데 FAILED 로 남은 행을 DEAD 로 끝낸다")
+    fun retrySchedulerMarksExhaustedFailedAsDead() {
+        val store = RecordingStore()
+
+        poller(store, publisherOf { delivered }, retry = Retry(maxAttempts = 4)).retryFailed()
+
+        assertEquals(listOf(4), store.exhaustedCalls)
+    }
+
+    @Test
     @DisplayName("재시도 — 상한 미만으로 시도한 FAILED 만, 시도 횟수별 백오프(배수·최대값)로 되돌린다")
     fun requeuesFailedWithBackoffBelowMaxAttempts() {
-        val store = RecordingStore(emptyList())
+        val store = RecordingStore()
         val retry = Retry(maxAttempts = 5, backoffMillis = 1_000L, backoffMultiplier = 2.0, maxBackoffMillis = 5_000L)
 
         val before = Instant.now()
@@ -225,7 +274,7 @@ class ScheduledEventPollerTest {
     @Test
     @DisplayName("재시도 — max-attempts 가 1 이면 되돌리지 않는다")
     fun doesNotRequeueWhenRetryDisabled() {
-        val store = RecordingStore(emptyList())
+        val store = RecordingStore()
 
         assertEquals(0, poller(store, publisherOf { delivered }, retry = Retry(maxAttempts = 1)).retryFailed())
         assertTrue(store.requeueCalls.isEmpty())
@@ -234,7 +283,7 @@ class ScheduledEventPollerTest {
     @Test
     @DisplayName("잘못된 설정은 생성 시점에 거부한다")
     fun rejectsInvalidSettings() {
-        val store = RecordingStore(emptyList())
+        val store = RecordingStore()
         val publisher = publisherOf { delivered }
 
         assertThrows<IllegalArgumentException> { poller(store, publisher, publishTimeoutMillis = 0L) }
