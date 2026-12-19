@@ -1,5 +1,8 @@
 package org.whiteprint.platform.adapter.event.outbox.configuration.jpa
 
+import io.github.hchanjune.omk.core.provider.CausationIdProvider
+import io.github.hchanjune.omk.core.provider.TraceIdProvider
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
@@ -40,8 +43,14 @@ class JpaEventOutboxConfiguration {
         )
 
     @Bean
-    fun eventContextProvider(): EventContextProvider =
-        OutboxEventContextProvider()
+    fun eventContextProvider(
+        traceIdProvider: ObjectProvider<TraceIdProvider>,
+        causationIdProvider: ObjectProvider<CausationIdProvider>,
+    ): EventContextProvider =
+        OutboxEventContextProvider(
+            traceIdProvider = traceIdProvider.getIfUnique(),
+            causationIdProvider = causationIdProvider.getIfUnique(),
+        )
 
     @Bean
     fun outBoxEventSerializer(
